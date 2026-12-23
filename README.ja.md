@@ -106,3 +106,7 @@ python main.py
 ## Web版
 
 ブラウザ・スマホで開ける版（デモ、スライド v17、台本）は [`web/`](web/README.md) にあります。
+
+## 本物のソース
+
+`meme_coder/` に、デスクトップアプリの本物のソース（`gestures.py` と `mini_lang.py` を含む。12/23 に受け取り）があります。

@@ -1,6 +1,6 @@
 // Meme Coder web demo: コマンドのボタン（ポーズの代わり）→ ミーム表示 → テンプレート挿入 → RUN で実行・AST表示。
 // 画面の動きは nelda/main.py（insert_command / trigger / show_ast）に合わせている。
-import { run, astTree, treeLines, tokenize, tokenKind, LangError } from "./lang.js";
+import { run, astTree, treeLines, tokenize, tokenKind, tokenText, LangError } from "./lang.js";
 import { DECK } from "./data.js";
 
 // nelda/main.py の COMMANDS と同じ内容（発表スライド v17 のミーム名・ポーズとも一致）
@@ -157,9 +157,10 @@ function insertCommand(cmd) {
 }
 
 let popupTimer = null;
+let cameraOn = false; // camera.js が切り替える
 function showMeme(cmd) {
   const c = COMMANDS[cmd];
-  $("stage-idle").hidden = true;
+  if (!cameraOn) $("stage-idle").hidden = true;
   const pop = $("stage-pop");
   pop.hidden = false;
   pop.classList.remove("pop-in");
@@ -173,7 +174,7 @@ function showMeme(cmd) {
   clearTimeout(popupTimer);
   popupTimer = setTimeout(() => {
     pop.hidden = true;
-    $("stage-idle").hidden = false;
+    if (!cameraOn) $("stage-idle").hidden = false;
   }, 2500);
 }
 
@@ -183,6 +184,13 @@ function trigger(cmd) {
   showMeme(cmd);
   if (cmd === "run") runProgram();
   else insertCommand(cmd);
+}
+
+export { trigger, COMMANDS, SLIDE_MEME };
+export function setCameraOn(on) {
+  cameraOn = on;
+  $("stage-idle").hidden = on;
+  $("hud").hidden = !on;
 }
 
 // ------------------------------------------------------------ output --
@@ -198,7 +206,7 @@ function runProgram() {
   const out = run(code);
   const panel = $("panel-output");
   panel.textContent = out === "" ? "(no output)" : out;
-  panel.classList.toggle("error", out.startsWith("Error:"));
+  panel.classList.toggle("error", out.includes("ERROR:"));
   renderAst(code);
   renderTokens(code);
   showTab("output");
@@ -238,12 +246,12 @@ function renderTokens(code) {
     tokens = tokenize(code);
   } catch (e) {
     if (!(e instanceof LangError)) throw e;
-    box.textContent = "Error: " + e.message;
+    box.textContent = "ERROR: " + e.message;
     return;
   }
   const rows = tokens
-    .filter((t) => t.type !== "EOF")
-    .map((t) => `<tr><td>${t.line}</td><td>${tokenKind(t)}</td><td>${escapeHtml(t.type === "STRING" ? JSON.stringify(t.value) : String(t.value))}</td></tr>`)
+    .filter((t) => t[0] !== "EOF")
+    .map((t) => `<tr><td>${t[2]}</td><td>${tokenKind(t)}</td><td>${escapeHtml(tokenText(t))}</td></tr>`)
     .join("");
   box.innerHTML = `<table><thead><tr><th>Line</th><th>Kind</th><th>Text</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -435,3 +443,6 @@ editor.value = SAMPLES.original;
 renderEditor();
 showTab("output");
 route();
+
+// カメラとポーズ判定は Start Camera を押したときだけ読み込む
+import("./camera.js");
