@@ -1,0 +1,14 @@
+// Meme Coder の Web 版（web/ の静的ファイルだけ）を Cloudflare Workers の静的アセットとして配信する。
+// workers.dev は使わず、sol-momma.com のサブドメインだけで公開する。
+{
+  "name": "meme-coder",
+  "compatibility_date": "2026-12-23",
+  "assets": {
+    "directory": "./web"
+  },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "meme-coder.sol-momma.com", "custom_domain": true }
+  ]
+}

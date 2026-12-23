@@ -102,3 +102,7 @@ python main.py
 ```
 
 このままでは動きません。`main.py` が読み込む `gestures.py` と `mini_lang.py` が無いためです（[やること](docs/ja/todo.md)）。
+
+## Web版
+
+ブラウザ・スマホで開ける版（デモ、スライド v17、台本）は [`web/`](web/README.md) にあります。
