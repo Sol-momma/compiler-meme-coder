@@ -15,10 +15,10 @@
 
 ```mermaid
 flowchart LR
-  CAM["📷 カメラ<br/>ポーズをする"] --> POSE["ポーズ判定<br/>gestures.py（まだ無い）"]
+  CAM["📷 カメラ<br/>ポーズをする"] --> POSE["ポーズ判定<br/>gestures.py"]
   POSE --> MEME["😄 ミームが出る<br/>例：DORMAMMU"]
   MEME --> SRC["📝 エディタにコード<br/>例：for i = 1 to 10 :"]
-  SRC --> LEX["字句解析<br/>mini_lang.py（まだ無い）"]
+  SRC --> LEX["字句解析<br/>mini_lang.py"]
   LEX --> PAR["構文解析"]
   PAR --> AST["構文木（AST）"]
   AST --> RUN["▶ 実行<br/>出力"]
@@ -52,7 +52,7 @@ flowchart TD
   K --> K1["meme-coder-final-v2.pptx — 最新（これを使う）"]
   K --> K2["previews/ — PDF と各スライドの画像"]
   K --> K3["explain_ja.md / memes_ja.md — スライドの説明・ミームの決定"]
-  R --> X["❌ gestures.py, mini_lang.py<br/>まだこのリポジトリに無い（Neruda さん待ち）"]
+  R --> M["📁 meme_coder/<br/>12/23 に受け取ったデスクトップアプリの本物<br/>gestures.py, mini_lang.py, main.py, assets/, models/"]
   R --> DOC["📁 docs/<br/>この説明（日本語・英語）"]
 ```
 
@@ -62,8 +62,7 @@ flowchart TD
 | `nelda-draft/` | for / +1 / −1 を新しいミームにする変更の下書き。元のコードは変えていない | 下書き・未確認 |
 | `deck/` | スライド（最新は `meme-coder-final-v2.pptx`）、プレビュー、メモ | v2、一部は未確認 |
 | `docs/` | 図つきの簡単な説明（日本語・英語） | 新規 |
-| `gestures.py`, `mini_lang.py` | ポーズ判定 / 小さな言語のコンパイラ | **無い** |
-| `assets/`, `models/` | ミーム画像 / カメラ用モデル（`main.py` が読み込む） | このリポジトリには無い（ほかにあるかは未確認） |
+| `meme_coder/` | 12/23 に受け取ったデスクトップアプリの本物（無改変）：`main.py`、`gestures.py`（ポーズ判定）、`mini_lang.py`（小さな言語のコンパイラ）、`pixel.py`、`assets/`、`models/`、`README.md`、`requirements.txt` | 受け取ったまま |
 
 ## 3. ここから読む
 
@@ -97,16 +96,15 @@ flowchart TD
 ## 5. 動かし方
 
 ```bash
-cd nelda
+cd meme_coder
+python -m venv venv
+# Windows: .\venv\Scripts\activate   macOS/Linux: source venv/bin/activate
+pip install -r requirements.txt
 python main.py
 ```
 
-このままでは動きません。`main.py` が読み込む `gestures.py` と `mini_lang.py` が無いためです（[やること](docs/ja/todo.md)）。
+くわしい準備は [meme_coder/README.md](meme_coder/README.md) にあります。このマシンではまだ動かしていません。
 
 ## Web版
 
-ブラウザ・スマホで開ける版（デモ、スライド v17、台本）は [`web/`](web/README.md) にあります。
-
-## 本物のソース
-
-`meme_coder/` に、デスクトップアプリの本物のソース（`gestures.py` と `mini_lang.py` を含む。12/23 に受け取り）があります。
+ブラウザ・スマホで開ける版は、別のリポジトリ [Sol-momma/meme-coder-web](https://github.com/Sol-momma/meme-coder-web) にあります（公開先：https://meme-coder.sol-momma.com）。
