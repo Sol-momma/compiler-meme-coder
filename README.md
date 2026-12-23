@@ -15,10 +15,10 @@ Final presentation: **Dec 17, 2026** ・ Course: CS321 Compiler ・ 11 slides, a
 
 ```mermaid
 flowchart LR
-  CAM["📷 Camera<br/>you strike a pose"] --> POSE["Pose check<br/>gestures.py (missing)"]
+  CAM["📷 Camera<br/>you strike a pose"] --> POSE["Pose check<br/>gestures.py"]
   POSE --> MEME["😄 Meme pops up<br/>e.g. DORMAMMU"]
   MEME --> SRC["📝 Code in the editor<br/>e.g. for i = 1 to 10 :"]
-  SRC --> LEX["Lexer<br/>mini_lang.py (missing)"]
+  SRC --> LEX["Lexer<br/>mini_lang.py"]
   LEX --> PAR["Parser"]
   PAR --> AST["AST<br/>syntax tree"]
   AST --> RUN["▶ Run<br/>output"]
@@ -52,7 +52,7 @@ flowchart TD
   K --> K1["meme-coder-final-v2.pptx — latest (use this)"]
   K --> K2["previews/ — PDF + images of each slide"]
   K --> K3["explain_ja.md / memes_ja.md — slide notes, meme decisions"]
-  R --> X["❌ gestures.py, mini_lang.py<br/>NOT in this repo yet (waiting for Neruda)"]
+  R --> M["📁 meme_coder/<br/>original desktop app as received on Dec 23<br/>gestures.py, mini_lang.py, main.py, assets/, models/"]
   R --> DOC["📁 docs/<br/>this explanation in EN and JA"]
 ```
 
@@ -62,8 +62,7 @@ flowchart TD
 | `nelda-draft/` | Draft changes so for / +1 / −1 use the new memes. The original is not changed. | Draft, untested |
 | `deck/` | Slides (`meme-coder-final-v2.pptx` is the latest), previews, notes | v2, some parts unverified |
 | `docs/` | Simple explanation with diagrams (EN / JA) | New |
-| `gestures.py`, `mini_lang.py` | Pose detection / the mini language compiler | **Missing** |
-| `assets/`, `models/` | Meme images / camera models (loaded by `main.py`) | Not in this repo (unverified whether they exist elsewhere) |
+| `meme_coder/` | The original desktop app as received on Dec 23, unchanged: `main.py`, `gestures.py` (pose detection), `mini_lang.py` (the mini language compiler), `pixel.py`, `assets/`, `models/`, `README.md`, `requirements.txt` | As received |
 
 ## 3. Start here
 
@@ -97,16 +96,15 @@ If the camera fails: keyboard shortcuts `Ctrl+1`…`Ctrl+8`, `Ctrl+9` (for), `Ct
 ## 5. Run
 
 ```bash
-cd nelda
+cd meme_coder
+python -m venv venv
+# Windows: .\venv\Scripts\activate   macOS/Linux: source venv/bin/activate
+pip install -r requirements.txt
 python main.py
 ```
 
-This will not start as-is: `main.py` imports `gestures.py` and `mini_lang.py`, which are missing (see [TODO](docs/en/todo.md)).
+Setup details are in [meme_coder/README.md](meme_coder/README.md). Not run on this machine yet.
 
 ## Web version
 
-The browser version (demo, slides v17 and speaking script) is in [`web/`](web/README.md).
-
-## Original source
-
-`meme_coder/` holds the original desktop app, including `gestures.py` and `mini_lang.py` (received Dec 23).
+The browser version is in a separate repository: [Sol-momma/meme-coder-web](https://github.com/Sol-momma/meme-coder-web) (published at https://meme-coder.sol-momma.com).
