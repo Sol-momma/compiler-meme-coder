@@ -102,3 +102,7 @@ python main.py
 ```
 
 This will not start as-is: `main.py` imports `gestures.py` and `mini_lang.py`, which are missing (see [TODO](docs/en/todo.md)).
+
+## Web version
+
+The browser version (demo, slides v17 and speaking script) is in [`web/`](web/README.md).
