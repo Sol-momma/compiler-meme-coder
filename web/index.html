@@ -25,10 +25,18 @@
   <main id="view-demo" class="view" hidden>
     <section class="stage" aria-label="Meme stage">
       <div class="stage-screen" id="stage">
+        <video id="cam" class="cam" playsinline muted autoplay aria-label="Camera preview" hidden></video>
+        <canvas id="overlay" class="overlay" aria-hidden="true" hidden></canvas>
         <div class="stage-idle" id="stage-idle">
           <img src="img/hearts.png" alt="" class="hearts">
           <p class="stage-hint">STRIKE A POSE!</p>
-          <p class="stage-sub">Tap a meme below, or use the keyboard shortcuts.</p>
+          <p class="stage-sub" id="stage-sub">Press Start Camera and copy a meme pose, or tap a meme below.</p>
+        </div>
+        <div class="hud" id="hud" hidden>
+          <div class="hud-panel">
+            <span class="hud-label" id="hud-label">STRIKE A POSE!</span>
+            <span class="gauge" id="gauge" role="progressbar" aria-label="Hold progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="gauge-fill"></span></span>
+          </div>
         </div>
         <div class="stage-pop" id="stage-pop" hidden>
           <span class="pop-tag" id="pop-tag"></span>
@@ -36,8 +44,13 @@
           <span class="pop-label" id="pop-label"></span>
         </div>
       </div>
+      <div class="cam-controls">
+        <button type="button" class="btn btn-cam" id="cam-toggle" aria-pressed="false">Start Camera</button>
+        <label class="switch" id="overlay-switch" hidden><input type="checkbox" id="overlay-toggle" checked> Landmarks</label>
+        <span class="cam-state" id="cam-state" aria-live="polite">Camera is off</span>
+      </div>
       <p class="status" id="status" aria-live="polite">STRIKE A POSE!</p>
-      <p class="note">Camera pose detection is not in this web demo: <code>gestures.py</code> is not in the repository. Each meme button stands in for its pose.</p>
+      <p class="note" id="cam-note">Hold a pose for 0.7 seconds until the gauge is full to enter its command. If the camera is not available, use the 11 meme buttons or the keyboard shortcuts (Ctrl+1-9, Ctrl+=, Ctrl+-, F5).</p>
     </section>
 
     <section class="editor-pane" aria-label="Code editor">

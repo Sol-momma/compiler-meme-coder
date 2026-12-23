@@ -14,7 +14,9 @@ Static web version for phones and browsers. Three views:
 - Editor behaviour (template insertion, smart Enter, Tab, Backspace, meme icons for keywords) follows `nelda/main.py`.
 - Meme pictures are cropped from slide 4 of v17.
 - `web/lang.js` is a JavaScript rebuild of the mini language. The original `mini_lang.py` is **not in this repository**, so behaviour not shown by the samples (error messages, operator details) is decided here.
-- Camera pose detection is **not included**: `gestures.py` is not in this repository.
+- Camera pose detection runs in the browser with MediaPipe Tasks Vision (`web/camera.js`). The 11 pose rules and the hold/cooldown state machine are in `web/gestures.js`. The original `gestures.py` is not in this repository, so the rules and thresholds are new and still need tuning on a real camera.
+- Hold a pose for 0.7 s to fire it; after firing, nothing fires for 1.2 s, and the same pose must be released before it can fire again. Detection pauses for 1.5 s while typing.
+- `web/vendor/` holds `@mediapipe/tasks-vision` 1.5.0 (Apache-2.0, see `LICENSE`) and the `hand_landmarker` / `pose_landmarker_lite` models, served from the same origin (no CDN). Largest file is about 13.8 MB, under the 25 MiB Workers static assets limit.
 
 ## Develop
 

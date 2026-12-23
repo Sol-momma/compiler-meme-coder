@@ -157,9 +157,10 @@ function insertCommand(cmd) {
 }
 
 let popupTimer = null;
+let cameraOn = false; // camera.js が切り替える
 function showMeme(cmd) {
   const c = COMMANDS[cmd];
-  $("stage-idle").hidden = true;
+  if (!cameraOn) $("stage-idle").hidden = true;
   const pop = $("stage-pop");
   pop.hidden = false;
   pop.classList.remove("pop-in");
@@ -173,7 +174,7 @@ function showMeme(cmd) {
   clearTimeout(popupTimer);
   popupTimer = setTimeout(() => {
     pop.hidden = true;
-    $("stage-idle").hidden = false;
+    if (!cameraOn) $("stage-idle").hidden = false;
   }, 2500);
 }
 
@@ -183,6 +184,13 @@ function trigger(cmd) {
   showMeme(cmd);
   if (cmd === "run") runProgram();
   else insertCommand(cmd);
+}
+
+export { trigger, COMMANDS, SLIDE_MEME };
+export function setCameraOn(on) {
+  cameraOn = on;
+  $("stage-idle").hidden = on;
+  $("hud").hidden = !on;
 }
 
 // ------------------------------------------------------------ output --
@@ -435,3 +443,6 @@ editor.value = SAMPLES.original;
 renderEditor();
 showTab("output");
 route();
+
+// カメラとポーズ判定は Start Camera を押したときだけ読み込む
+import("./camera.js");
