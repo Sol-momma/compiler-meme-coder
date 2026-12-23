@@ -1,238 +1,208 @@
-// 11ポーズの判定（classify）と、誤爆防止の状態機械（HoldGate）。
-// MediaPipe には依存しない純粋な関数・クラスなので、合成したランドマークでテストできる。
+// 11ポーズの判定（classify）と、誤爆防止の状態機械（Stabilizer）。
+// meme_coder/gestures.py（本物）を JavaScript に移植したもの。判定式・しきい値・優先順位は本物と同じ。
+// MediaPipe には依存せず、画素の座標のリストだけを受け取る。
 //
-// 入力の形は元アプリ nelda/main.py の Detector.detect と同じ:
-//   hands: 0〜2本。1本につき21点の [x, y]（画素、y は下向き）
-//   pose : null、または33点の [x, y, visibility]
-// ポーズの定義はスライド4（v17）と nelda/main.py の COMMANDS のポーズ説明。
-// 本物の gestures.py はリポジトリに無いので、ルールとしきい値はここで決めたもの（実機で調整が必要）。
-
-export const HOLD_MS = 700;      // この時間おなじポーズを保つと発火
-export const COOLDOWN_MS = 1200; // 発火したあと、次に発火できるまでの時間
-const GAP_MS = 150;              // 判定が一瞬抜けても、この時間までなら保持を続ける
+//   hands : 手のリスト。1本 = 21点の [x, y]
+//   pose  : 体の33点の [x, y, visibility]、または null
+//
+// 本物との違い（意図したもの）:
+//   - hold_seconds は本物では 1.0 秒。発表デモ用の指定（0.6〜0.8秒）に合わせて 0.7 秒にした。
+//   - cooldown_seconds は本物では 1.0 秒。同じく指定に合わせて 1.2 秒にした。
+//   - Web では毎フレーム判定するので、判定が1フレームだけ抜けても保持が途切れないよう、
+//     label が null のフレームは release_seconds（0.4秒）たつまで「なし」として扱わない。
 
 export const CFG = {
-  extendedRatio: 1.15, // 手首→指先 が 手首→第2関節 の何倍より長ければ「伸びている」
-  foldedRatio: 1.0,    // 何倍より短ければ「曲がっている」
-  minVisibility: 0.5,
+  hold_seconds: 0.7, // 本物: 1.0
+  release_seconds: 0.4,
+  cooldown_seconds: 1.2, // 本物: 1.0
+  typing_pause_seconds: 1.5,
+
+  finger_ext_ratio: 1.10,
+  near_mouth: 0.28,
+  near_eye: 0.40,
+  near_temple: 0.25,
+  prayer_wrist: 0.45,
+  prayer_tips: 0.25,
+  heart_tips: 0.22,
+  duck_tips: 0.35,
+  thumbs_apart: 0.45,
+  head_reach: 0.90,
+  min_visibility: 0.5,
+  cross_margin: 0.10,
 };
 
-const FINGERS = { index: [5, 6, 8], middle: [9, 10, 12], ring: [13, 14, 16], pinky: [17, 18, 20] };
+// MediaPipe Pose の番号
+const NOSE = 0, L_EYE = 2, L_EYE_OUT = 3, R_EYE = 5, R_EYE_OUT = 6, L_EAR = 7, R_EAR = 8, MOUTH_L = 9, MOUTH_R = 10;
+const L_SH = 11, R_SH = 12, L_WR = 15, R_WR = 16;
+// MediaPipe Hand の番号
+const WRIST = 0, THUMB_TIP = 4, INDEX_MCP = 5, INDEX_TIP = 8, MIDDLE_MCP = 9, MIDDLE_TIP = 12;
+const FINGERS = [[8, 6], [12, 10], [16, 14], [20, 18]];
 
-const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const palmSize = (h) => Math.max(1, dist(h[0], h[9]));
-function handCenter(h) {
-  const pts = [h[0], h[5], h[9], h[13], h[17]];
-  return [pts.reduce((s, p) => s + p[0], 0) / 5, pts.reduce((s, p) => s + p[1], 0) / 5];
-}
+const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+const round = (x, n = 0) => { const k = 10 ** n; return Math.round(x * k) / k; };
 
-// 指の状態: 'up'（伸びている）/ 'down'（曲がっている）/ 'mid'
-function fingerState(h, name) {
-  const [, pip, tip] = FINGERS[name];
-  const r = dist(h[0], h[tip]) / Math.max(1, dist(h[0], h[pip]));
-  if (r > CFG.extendedRatio) return "up";
-  if (r < CFG.foldedRatio) return "down";
-  return "mid";
-}
-function fingers(h) {
-  return Object.fromEntries(Object.keys(FINGERS).map((n) => [n, fingerState(h, n)]));
-}
-const isFist = (h) => Object.values(fingers(h)).every((s) => s === "down");
-const isOpen = (h) => Object.values(fingers(h)).filter((s) => s === "up").length >= 3;
-function isPointing(h) {
-  const f = fingers(h);
-  return f.index === "up" && f.middle !== "up" && f.ring !== "up" && f.pinky !== "up";
-}
-// 親指: 'up'（上向き）/ 'down'（下向き）/ null。ほかの4本が曲がっているときだけ見る。
-function thumbDir(h) {
-  if (!Object.values(fingers(h)).every((s) => s !== "up")) return null;
-  const p = palmSize(h);
-  const dy = h[4][1] - h[2][1]; // 親指の付け根(2)から先(4)へ
-  if (dy < -0.35 * p && h[4][1] < h[0][1]) return "up";
-  if (dy > 0.35 * p && h[4][1] > h[0][1]) return "down";
-  return null;
-}
-
-// ------------------------------------------------------------ 体の点 --
-const visible = (pose, i) => pose && pose[i] && (pose[i][2] ?? 1) >= CFG.minVisibility;
-function face(pose) {
-  if (!pose) return null;
-  const eyes = [2, 5].filter((i) => visible(pose, i)).map((i) => pose[i]);
-  const nose = visible(pose, 0) ? pose[0] : null;
-  if (!eyes.length && !nose) return null;
-  const ears = [7, 8].filter((i) => visible(pose, i)).map((i) => pose[i]);
-  const mouth = [9, 10].filter((i) => visible(pose, i)).map((i) => pose[i]);
-  const cx = eyes.length ? eyes.reduce((s, p) => s + p[0], 0) / eyes.length : nose[0];
-  const eyeY = eyes.length ? eyes.reduce((s, p) => s + p[1], 0) / eyes.length : nose[1];
-  let fw = ears.length === 2 ? Math.abs(ears[0][0] - ears[1][0]) : 0;
-  if (fw < 10 && eyes.length === 2) fw = Math.abs(eyes[0][0] - eyes[1][0]) * 2.5;
-  if (fw < 10) fw = 60;
-  const mouthPt = mouth.length ? [mouth.reduce((s, p) => s + p[0], 0) / mouth.length, mouth.reduce((s, p) => s + p[1], 0) / mouth.length] : [cx, eyeY + 0.45 * fw];
-  const topY = Math.min(...[0, 2, 5].filter((i) => visible(pose, i)).map((i) => pose[i][1]));
-  return { cx, eyeY, fw, eyes, mouth: mouthPt, topY };
-}
-function shoulders(pose) {
-  if (!visible(pose, 11) || !visible(pose, 12)) return null;
-  const [x1, y1] = pose[11], [x2, y2] = pose[12];
-  const sw = Math.abs(x1 - x2);
-  if (sw < 20) return null;
-  return { left: Math.min(x1, x2), right: Math.max(x1, x2), y: (y1 + y2) / 2, sw, p11: pose[11], p12: pose[12] };
+export class Hand {
+  constructor(pts) {
+    this.p = pts;
+    this.palm = Math.max(d(pts[WRIST], pts[MIDDLE_MCP]), 1e-6);
+    const r = CFG.finger_ext_ratio;
+    this.ext = FINGERS.map(([t, j]) => d(pts[WRIST], pts[t]) > r * d(pts[WRIST], pts[j]));
+    this.n_ext = this.ext.filter(Boolean).length;
+    const idx = [0, 5, 9, 13, 17];
+    this.center = [idx.reduce((s, i) => s + pts[i][0], 0) / 5, idx.reduce((s, i) => s + pts[i][1], 0) / 5];
+  }
+  get open() { return this.n_ext >= 4; }
+  get pointing() { return this.ext[0] && !this.ext.slice(1).some(Boolean); }
+  get thumbs_up() {
+    if (this.n_ext > 0) return false;
+    let othersTop = Infinity;
+    for (let i = 5; i < 21; i++) othersTop = Math.min(othersTop, this.p[i][1]);
+    const thumbOut = d(this.p[THUMB_TIP], this.p[INDEX_MCP]) > 0.5 * this.palm;
+    return thumbOut && this.p[THUMB_TIP][1] < othersTop - 0.15 * this.palm;
+  }
+  get thumbs_down() {
+    if (this.n_ext > 0) return false;
+    let othersBottom = -Infinity;
+    for (let i = 5; i < 21; i++) othersBottom = Math.max(othersBottom, this.p[i][1]);
+    const thumbOut = d(this.p[THUMB_TIP], this.p[INDEX_MCP]) > 0.5 * this.palm;
+    return thumbOut && this.p[THUMB_TIP][1] > othersBottom + 0.15 * this.palm;
+  }
+  get fist() { return !this.ext[0] && this.n_ext <= 1 && !this.thumbs_up; }
 }
 
-// --------------------------------------------------------- 11のルール --
-// 並び順が優先順位。形がはっきりしているもの（ハート・指さし合い・親指）を先に見る。
+const vis = (pose, ...ids) => ids.every((i) => pose[i][2] >= CFG.min_visibility);
 
-function isHeart(hands) { // RUN
-  if (hands.length !== 2) return false;
-  const [a, b] = hands;
-  const s = (palmSize(a) + palmSize(b)) / 2;
-  return dist(a[8], b[8]) < 0.6 * s && dist(a[4], b[4]) < 0.7 * s && dist(a[8], b[8]) < dist(a[0], b[0]);
-}
-function isPrint(hands) { // PRINT: 両手の人差し指を向け合う
-  if (hands.length !== 2) return false;
-  const [a, b] = hands;
-  if (!isPointing(a) || !isPointing(b)) return false;
-  const s = (palmSize(a) + palmSize(b)) / 2;
-  return dist(a[8], b[8]) < 0.9 * s;
-}
-function isEnd(hands) { // END: 両手の親指を立てる
-  return hands.length === 2 && hands.every((h) => thumbDir(h) === "up");
-}
-function isDec(hands) { // -1: 片手の親指を下
-  return hands.length === 1 && thumbDir(hands[0]) === "down";
-}
-function isArray(hands, pose) { // ARRAY: 両手を頭に乗せる
-  if (hands.length !== 2) return false;
-  const f = face(pose);
-  if (!f) return false;
-  const cs = hands.map(handCenter);
-  const high = cs.every((c) => c[1] < f.eyeY + 0.15 * f.fw);
-  const sides = Math.abs(cs[0][0] - cs[1][0]) > 0.6 * f.fw;
-  return high && sides;
-}
-function isFor(hands, pose) { // FOR: 両腕を胸の前でクロス
-  const sh = shoulders(pose);
-  if (!sh || !visible(pose, 15) || !visible(pose, 16)) return false;
-  // 11 と 15、12 と 16 は同じ側の肩と手首。腕を組むと手首が反対側へ行く。
-  const side11 = Math.sign(pose[11][0] - pose[12][0]);
-  const w15 = pose[15], w16 = pose[16];
-  const crossed = Math.sign(w15[0] - w16[0]) === -side11 && Math.abs(w15[0] - w16[0]) > 0.1 * sh.sw;
-  const chest = (w) => w[1] > sh.y - 0.3 * sh.sw && w[1] < sh.y + 1.4 * sh.sw && w[0] > sh.left - 0.4 * sh.sw && w[0] < sh.right + 0.4 * sh.sw;
-  return crossed && chest(w15) && chest(w16);
-}
-function isWhile(hands) { // WHILE: 両手のひらを合わせる
-  if (hands.length !== 2) return false;
-  const [a, b] = hands;
-  const s = (palmSize(a) + palmSize(b)) / 2;
-  if (dist(handCenter(a), handCenter(b)) > 1.1 * s) return false;
-  // 手が縦向き（指が上）で、親指を立てていない
-  return hands.every((h) => h[9][1] < h[0][1] - 0.3 * palmSize(h) && thumbDir(h) !== "up");
-}
-function isInc(hands, pose, h) { // +1: 開いた片手を頭の上へ
-  const f = face(pose);
-  const raised = hands.filter((hd) => {
-    const c = handCenter(hd);
-    const limit = f ? f.topY - 0.2 * palmSize(hd) : 0.25 * h;
-    return c[1] < limit && hd[12][1] < hd[0][1];
-  });
-  return raised.length === 1 && isOpen(raised[0]);
-}
-// 顔まわり: 口（IF）→ 目（ELSE）→ こめかみ（SET）の順に分ける
-function faceGesture(hands, pose) {
-  const f = face(pose);
-  if (!f || hands.length < 1) return null;
-  for (const hd of hands) {
-    const s = palmSize(hd);
-    const tip = hd[8];
-    if (isPointing(hd)) {
-      if (dist(tip, f.mouth) < 0.5 * f.fw) return "if";
-      // こめかみは目のすぐ横なので、目との距離ではなく「顔の横にあるか」で分ける
-      const temple = Math.abs(tip[0] - f.cx) > 0.38 * f.fw && tip[1] < f.eyeY + 0.3 * f.fw && tip[1] > f.eyeY - 0.6 * f.fw;
-      if (temple) return "set";
+export function classify(handPtsList, pose, frameW, frameH) {
+  const hands = handPtsList.map((p) => new Hand(p));
+  const info = { hands: hands.length };
+
+  // 物差しは肩幅。肩が見えないときは手の大きさから見積もる。
+  let sw = null;
+  if (pose && vis(pose, L_SH, R_SH)) sw = d(pose[L_SH], pose[R_SH]);
+  else if (hands.length) sw = hands[0].palm * 3.5;
+  if (!sw) return [null, info];
+  info.sw = round(sw);
+  const face = pose !== null && pose !== undefined && vis(pose, L_EYE, R_EYE, MOUTH_L, MOUTH_R);
+  const mouth = face ? mid(pose[MOUTH_L], pose[MOUTH_R]) : null;
+
+  // ---- 両手のポーズ（いちばん特徴がはっきりしているので先に見る） ----
+  if (hands.length >= 2) {
+    const a = hands[0], b = hands[1];
+    const wristD = d(a.p[WRIST], b.p[WRIST]) / sw;
+    const indexD = d(a.p[INDEX_TIP], b.p[INDEX_TIP]) / sw;
+    const thumbD = d(a.p[THUMB_TIP], b.p[THUMB_TIP]) / sw;
+    const middleD = d(a.p[MIDDLE_TIP], b.p[MIDDLE_TIP]) / sw;
+    Object.assign(info, { wrist: round(wristD, 2), index: round(indexD, 2), thumb: round(thumbD, 2) });
+
+    // Frog: 開いた両手のひらを合わせる
+    if (a.open && b.open && wristD < CFG.prayer_wrist && middleD < CFG.prayer_tips) return ["while", info];
+    // Heart: 指を曲げ、人差し指の先どうし・親指の先どうしがつく
+    if (!a.open && !b.open && indexD < CFG.heart_tips && thumbD < CFG.heart_tips) return ["run", info];
+    // Duck: 両方の人差し指を向け合う。親指はついていない。口より下。
+    const belowMouth = mouth === null || Math.min(a.p[INDEX_TIP][1], b.p[INDEX_TIP][1]) > mouth[1];
+    if (a.pointing && b.pointing && indexD < CFG.duck_tips && thumbD > CFG.heart_tips && belowMouth) return ["print", info];
+    // Cat: 両手の親指を立てる。手は離れている。
+    if (a.thumbs_up && b.thumbs_up && wristD > CFG.thumbs_apart) return ["end", info];
+  }
+
+  // ---- Shocked: 両手を頭に（体の点だけ） ----
+  if (pose && vis(pose, NOSE, L_SH, R_SH) && pose[L_WR][2] > 0.3 && pose[R_WR][2] > 0.3) {
+    const shY = (pose[L_SH][1] + pose[R_SH][1]) / 2;
+    const nose = pose[NOSE];
+    const onHead = [L_WR, R_WR].every((w) => pose[w][1] < shY - 0.2 * sw && Math.abs(pose[w][0] - nose[0]) < CFG.head_reach * sw);
+    const apart = Math.abs(pose[L_WR][0] - pose[R_WR][0]) > 0.4 * sw;
+    if (onHead && apart) return ["array", info];
+  }
+
+  // ---- FOR: 両腕を胸の前でクロス（体の点だけ） ----
+  if (pose && vis(pose, L_SH, R_SH) && pose[L_WR][2] > 0.3 && pose[R_WR][2] > 0.3) {
+    const shDir = pose[L_SH][0] - pose[R_SH][0];
+    const wrDir = pose[L_WR][0] - pose[R_WR][0];
+    const shY = (pose[L_SH][1] + pose[R_SH][1]) / 2;
+    const onChest = [L_WR, R_WR].every((w) => shY - 0.1 * sw < pose[w][1] && pose[w][1] < shY + 1.6 * sw);
+    if (shDir * wrDir < 0 && Math.abs(wrDir) > CFG.cross_margin * sw && onChest) return ["for", info];
+  }
+
+  // ---- 顔の近くの片手（目と口が必要） ----
+  if (face) {
+    const eyes = [pose[L_EYE], pose[R_EYE]];
+    // Roll safe: 人差し指の先をこめかみ（目尻と耳の間）に
+    const temples = [];
+    if (vis(pose, L_EYE_OUT, L_EAR)) temples.push(mid(pose[L_EYE_OUT], pose[L_EAR]));
+    if (vis(pose, R_EYE_OUT, R_EAR)) temples.push(mid(pose[R_EYE_OUT], pose[R_EAR]));
+    for (const h of hands) {
+      if (temples.length && h.ext[0]) {
+        const dt = Math.min(...temples.map((t) => d(h.p[INDEX_TIP], t))) / sw;
+        const dm = d(h.p[INDEX_TIP], mouth) / sw;
+        if (dt < CFG.near_temple && dt < dm) { info.temple = round(dt, 2); return ["set", info]; }
+      }
     }
-    if (isFist(hd)) {
-      const c = handCenter(hd);
-      if (f.eyes.some((e) => dist(c, e) < 0.75 * f.fw || dist(hd[5], e) < 0.6 * f.fw) && c[1] > f.eyeY - 0.6 * f.fw) return "else";
+    // Crying: こぶしを目に
+    for (const h of hands) {
+      const de = Math.min(...eyes.map((e) => d(h.center, e))) / sw;
+      const dm = d(h.center, mouth) / sw;
+      if (h.fist && de < CFG.near_eye && de < dm) { info.eye = round(de, 2); return ["else", info]; }
+    }
+    // Monkey: 人差し指を唇に
+    for (const h of hands) {
+      const dm = d(h.p[INDEX_TIP], mouth) / sw;
+      const de = Math.min(...eyes.map((e) => d(h.p[INDEX_TIP], e))) / sw;
+      if (dm < CFG.near_mouth && dm < de) { info.mouth = round(dm, 2); return ["if", info]; }
     }
   }
-  return null;
-}
 
-export function classify(hands, pose, w, h) {
-  hands = (hands || []).filter((hd) => hd && hd.length >= 21);
-  const info = { hands: hands.length };
-  const hit = (label, rule) => { info.rule = rule; return [label, info]; };
-  if (isHeart(hands)) return hit("run", "heart");
-  if (isPrint(hands)) return hit("print", "index-to-index");
-  if (isEnd(hands)) return hit("end", "two thumbs up");
-  if (isDec(hands)) return hit("dec", "thumb down");
-  if (isArray(hands, pose)) return hit("array", "hands on head");
-  if (isFor(hands, pose)) return hit("for", "arms crossed");
-  if (isWhile(hands)) return hit("while", "palms together");
-  if (isInc(hands, pose, h)) return hit("inc", "open hand above head");
-  const fg = faceGesture(hands, pose);
-  if (fg) return hit(fg, "near face");
+  // ---- +1: 開いた片手だけを頭の上へ ----
+  const headY = pose && vis(pose, NOSE) ? pose[NOSE][1] : 0.35 * frameH;
+  const raised = hands.filter((h) => h.open && h.p[WRIST][1] < headY);
+  if (raised.length === 1 && !hands.some((h) => !raised.includes(h) && h.open)) return ["inc", info];
+  // ---- -1: 親指を下（親指を立てた手が無いとき） ----
+  if (hands.some((h) => h.thumbs_down) && !hands.some((h) => h.thumbs_up)) return ["dec", info];
+
   return [null, info];
 }
 
-// ------------------------------------------------------- 状態機械 --
-// 毎フレーム update(label, now) を呼ぶ。戻り値:
-//   fired: このフレームで発火したコマンド（なければ null）
-//   cand : いま保持しているポーズ
-//   prog : 保持の進み具合 0〜1（ハートのゲージ）
-//   cooling: クールダウン中か
-export class HoldGate {
-  constructor({ holdMs = HOLD_MS, cooldownMs = COOLDOWN_MS, gapMs = GAP_MS } = {}) {
-    this.holdMs = holdMs;
-    this.cooldownMs = cooldownMs;
-    this.gapMs = gapMs;
-    this.reset();
-  }
+// 時間はミリ秒で受け取る（本物は秒）。
+export class Stabilizer {
+  constructor() { this.reset(); }
   reset() {
-    this.cand = null;
+    this.candidate = null;
     this.since = 0;
-    this.lastSeen = 0;
-    this.coolUntil = -Infinity;
-    this.needRelease = false; // 発火したポーズは、一度やめるまで次の保持を始めない
     this.firedLabel = null;
+    this.noneSince = null;
+    this.cooldownUntil = 0;
   }
+  // 戻り値: { fired, cand, prog, cooling }（本物は (fired, candidate, progress) の3つ）
   update(label, now) {
-    const cooling = now < this.coolUntil;
-    // 発火したポーズを一度やめたら、次の保持を受け付ける。
-    // 判定が抜けた（null）ときは、gapMs より長く続いたときだけ「やめた」とみなす。
-    if (this.needRelease) {
-      const changed = label !== null && label !== this.firedLabel;
-      const released = label === null && now - this.lastSeen > this.gapMs;
-      if (changed || released) {
-        this.needRelease = false;
-        this.firedLabel = null;
-      }
-    }
+    const cooling = () => now < this.cooldownUntil;
     if (label === null) {
-      if (this.cand && now - this.lastSeen > this.gapMs) this.cand = null;
-    } else if (label !== this.cand) {
-      this.cand = label;
-      this.since = now;
-      this.lastSeen = now;
-    } else {
-      this.lastSeen = now;
-    }
-    if (label !== null && this.cand === label) this.lastSeen = now;
-
-    let prog = 0;
-    let fired = null;
-    if (this.cand) {
-      prog = Math.min(1, (now - this.since) / this.holdMs);
-      const blocked = this.needRelease && this.cand === this.firedLabel;
-      if (prog >= 1 && !cooling && !blocked) {
-        fired = this.cand;
-        this.coolUntil = now + this.cooldownMs;
-        this.needRelease = true;
-        this.firedLabel = this.cand;
-        this.cand = null;
-        prog = 1;
+      if (this.noneSince === null) this.noneSince = now;
+      if (now - this.noneSince >= CFG.release_seconds * 1000) {
+        this.firedLabel = null;
+        this.candidate = null;
+        return { fired: null, cand: null, prog: 0, cooling: cooling() };
       }
+      // Web 用の追加: 短い抜けは直前の候補を保つ
+      label = this.candidate;
+      if (label === null) return { fired: null, cand: null, prog: 0, cooling: cooling() };
+    } else {
+      this.noneSince = null;
     }
-    return { fired, cand: fired ?? this.cand, prog, cooling: now < this.coolUntil };
+
+    if (label !== this.candidate) { this.candidate = label; this.since = now; }
+    if (label === this.firedLabel || now < this.cooldownUntil) {
+      return { fired: null, cand: label, prog: label === this.firedLabel ? 1 : 0, cooling: cooling() };
+    }
+    const progress = (now - this.since) / (CFG.hold_seconds * 1000);
+    if (progress >= 1) {
+      this.firedLabel = label;
+      this.cooldownUntil = now + CFG.cooldown_seconds * 1000;
+      return { fired: label, cand: label, prog: 1, cooling: true };
+    }
+    return { fired: null, cand: label, prog: progress, cooling: false };
   }
 }
+
+export const HoldGate = Stabilizer; // 以前の名前
+export const HOLD_MS = CFG.hold_seconds * 1000;
+export const COOLDOWN_MS = CFG.cooldown_seconds * 1000;

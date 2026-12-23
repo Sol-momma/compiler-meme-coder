@@ -106,3 +106,7 @@ This will not start as-is: `main.py` imports `gestures.py` and `mini_lang.py`, w
 ## Web version
 
 The browser version (demo, slides v17 and speaking script) is in [`web/`](web/README.md).
+
+## Original source
+
+`meme_coder/` holds the original desktop app, including `gestures.py` and `mini_lang.py` (received Dec 23).
